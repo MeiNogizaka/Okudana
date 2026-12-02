@@ -532,7 +532,8 @@ def export_facts(photo_id: int):
 def _parse_export_request(body: dict) -> dict:
     """写真書き出しと、ライブラリ外の書き出しで共通のパラメータ検証。"""
     from .export import (
-        MAX_EDGE_LIMIT, ExportRequestError, parse_frame, parse_info, parse_margin,
+        MAX_EDGE_LIMIT, ExportRequestError, align_margin_color, parse_frame,
+        parse_info, parse_margin,
     )
     fmt = body.get("format", "jpeg")
     if fmt not in ("jpeg", "png", "webp"):
@@ -565,7 +566,7 @@ def _parse_export_request(body: dict) -> dict:
         target_bytes = int(target_mib * 1024 * 1024)  # 1 MiB = 1048576 バイト
     try:
         frame = parse_frame(body.get("frame"))
-        margin = parse_margin(body.get("margin"))
+        margin = align_margin_color(frame, parse_margin(body.get("margin")))
         info = parse_info(body.get("info"))
     except ExportRequestError as ex:
         raise HTTPException(422, str(ex))
@@ -679,10 +680,12 @@ def _parse_export_region(body: dict) -> dict:
     w, h = min(w, 1 - x), min(h, 1 - y)
     if w <= 0 or h <= 0:
         raise HTTPException(422, "crop is out of range")
-    from .export import ExportRequestError, parse_frame, parse_info, parse_margin
+    from .export import (
+        ExportRequestError, align_margin_color, parse_frame, parse_info, parse_margin,
+    )
     try:
         frame = parse_frame(body.get("frame"))
-        margin = parse_margin(body.get("margin"))
+        margin = align_margin_color(frame, parse_margin(body.get("margin")))
         info = parse_info(body.get("info"))
     except ExportRequestError as ex:
         raise HTTPException(422, str(ex))

@@ -150,10 +150,11 @@ CREATE TABLE IF NOT EXISTS photo_export_regions (
     frame_width INTEGER NOT NULL DEFAULT 0,
     frame_color TEXT NOT NULL DEFAULT '',
     -- 写真の下、縁の内側の余白。0 と空文字はなし。幅は指定px（最大400）
+    -- 縁があるときの色は縁と同じ。画面で縁が無い余白は白
     margin_width INTEGER NOT NULL DEFAULT 0,
     margin_color TEXT NOT NULL DEFAULT '',
     -- 撮影情報。空は載せない。fields は date,camera,lens,focal,aperture,shutter,iso,software
-    -- place は margin（下の余白）か frame（枠の下）。書体は記録しない。全文検索には入れない
+    -- place は margin か frame。余白があるときは余白と下の枠の全体に描く。書体は記録しない。全文検索には入れない
     info_fields TEXT NOT NULL DEFAULT '',
     info_place TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),

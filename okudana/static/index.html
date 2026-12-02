@@ -851,15 +851,6 @@
         <input id="expMarginWidthNum" type="number" min="0" max="400" value="0" aria-label="下の余白（px）" style="width:52px; margin:0; padding:3px 4px; font-size:11px">
         <span>px</span>
       </div>
-      <div id="expMarginColorRow" style="display:none; gap:6px; align-items:center; margin-bottom:6px; flex-wrap:wrap">
-        <button type="button" data-m="white" style="font-size:11px;padding:3px 8px">白</button>
-        <button type="button" class="ghost" data-m="black" style="font-size:11px;padding:3px 8px">黒</button>
-        <button type="button" class="ghost" data-m="color" style="font-size:11px;padding:3px 8px">色</button>
-        <span id="expMarginPicker" style="display:none; gap:6px; align-items:center">
-          <input id="expMarginColor" type="color" value="#ffffff" aria-label="下の余白の色" style="width:28px; height:22px; padding:0; margin:0; border:1px solid var(--line); background:transparent">
-          <span id="expMarginColorHex" style="font:11px ui-monospace,Consolas,monospace">#ffffff</span>
-        </span>
-      </div>
       <p id="expMarginReadout" style="font-size:10.5px; color:var(--ink2); margin:0 0 4px"></p>
       <p id="expChromeHint" style="display:none; font-size:10.5px; color:var(--ink2); margin:0 0 6px">長辺を指定したときは、枠と下の余白を含めてその長さになります。</p>
       <p class="lbl">撮影情報</p>
@@ -874,10 +865,6 @@
         <label><input type="checkbox" data-f="date"> 撮影日</label>
       </div>
       <div id="expInfoPlace" style="display:none; flex-direction:column; gap:6px; margin-bottom:6px">
-        <div style="display:flex; gap:6px">
-          <button type="button" data-p="margin" style="font-size:11px;padding:3px 8px;flex:1">余白</button>
-          <button type="button" data-p="frame" class="ghost" style="font-size:11px;padding:3px 8px;flex:1">枠の下</button>
-        </div>
         <label style="display:flex; gap:6px; align-items:center; font-size:11px; color:var(--ink2)">
           <span style="flex:none">フォント</span>
           <select id="expInfoFont" aria-label="撮影情報のフォント" title="上段は太字、中段と下段は同じ書体の細い文字" style="flex:1; min-width:0; background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:5px; padding:3px 4px; font-size:11px">
@@ -1673,7 +1660,7 @@ $("tagInput").addEventListener("input", async e => {
 const exp = {
   photo: null, img: null, aspect: null, box: null, drag: null, aspectFlip: false,
   externalToken: null, regionRecall: false, suspendPrefs: false, boxEdited: false,
-  frameMode: "none", marginMode: "white", infoPlace: "margin", facts: {},
+  frameMode: "none", facts: {},
 };
 const CROP_MIN = 0.03;  // 枠の最小サイズ（正規化）
 const CROP_HANDLES = [
@@ -1785,10 +1772,10 @@ function saveExportPrefs() {
     quality: +$("expQ").value, targetMib: $("expTargetMib").value,
     frameMode: expFrameMode(), frameColor: $("expFrameColor").value,
     frameWidth: expFrameRequestedWidth(),
-    marginMode: expMarginMode(), marginColor: $("expMarginColor").value,
+    marginMode: "white", marginColor: expMarginColor(),
     marginWidth: expMarginRequestedWidth(),
     infoFields: selectedInfoFields(),
-    infoPlace: exp.infoPlace === "frame" ? "frame" : "margin",
+    infoPlace: expMarginRequestedWidth() > 0 ? "margin" : "frame",
     infoFont: selectedInfoFont(),
     boxPx,
   }));
@@ -2022,20 +2009,14 @@ function expOutputMetrics() {
     outH: sized.contentH + 2 * sized.f + sized.m,
   };
 }
-function expMarginMode() {
-  return exp.marginMode === "black" || exp.marginMode === "color" ? exp.marginMode : "white";
-}
 function expMarginRequestedWidth() {
   const n = Math.round(+$("expMarginWidth").value);
   if (!(n > 0)) return 0;
   return Math.min(MARGIN_WIDTH_MAX, n);
 }
 function expMarginColor() {
-  if (expMarginMode() === "black") return "#000000";
-  if (expMarginMode() === "color") {
-    const c = String($("expMarginColor").value || "").toLowerCase();
-    return /^#[0-9a-f]{6}$/.test(c) ? c : "#ffffff";
-  }
+  // 縁があるときは縁と同じ色。縁が無い余白は白。縁なしのとき expFrameColor は使わない。
+  if (expFrameMode() !== "none") return expFrameColor();
   return "#ffffff";
 }
 function syncChromeHint() {
@@ -2111,18 +2092,9 @@ function setMarginWidth(n, save) {
   n = Math.min(MARGIN_WIDTH_MAX, Math.max(0, n));
   $("expMarginWidth").value = String(n);
   $("expMarginWidthNum").value = String(n);
-  $("expMarginColorRow").style.display = n > 0 ? "flex" : "none";
   syncChromeHint();
   if (save) { drawExport(); saveExportPrefs(); }
   else updateMarginReadout();
-}
-function setMarginMode(mode) {
-  exp.marginMode = mode === "black" || mode === "color" ? mode : "white";
-  $("expMarginPicker").style.display = exp.marginMode === "color" ? "flex" : "none";
-  for (const b of $("expMarginColorRow").querySelectorAll("[data-m]")) {
-    b.classList.toggle("ghost", b.dataset.m !== exp.marginMode);
-  }
-  updateMarginReadout();
 }
 const INFO_FIELDS = ["date", "camera", "lens", "focal", "aperture", "shutter", "iso", "software"];
 // export.py の INFO_LINE_GROUPS / INFO_FONTS / INFO_MIN_BAND / INFO_FONT_MIN /
@@ -2164,23 +2136,12 @@ function exportCaptionLines() {
   }
   return lines;
 }
-function defaultInfoPlace() {
-  if (expMarginRequestedWidth() > 0) return "margin";
-  if (expFrameMode() !== "none") return "frame";
-  return "margin";
-}
-function resolveInfoPlace(metrics) {
-  const want = exp.infoPlace === "frame" ? "frame" : "margin";
-  const marginOk = !!(metrics && metrics.m >= INFO_MIN_BAND);
-  const frameOk = !!(metrics && metrics.f >= INFO_MIN_BAND);
-  if (want === "margin") {
-    if (marginOk) return {place: "margin", note: ""};
-    if (frameOk) return {place: "frame", note: "moved-to-frame"};
-    return {place: null, note: "no-room"};
-  }
-  if (frameOk) return {place: "frame", note: ""};
-  if (marginOk) return {place: "margin", note: "moved-to-margin"};
-  return {place: null, note: "no-room"};
+function captionBandHeight(metrics) {
+  // export.py の caption_band_height と同じ。余白があるときは下の枠も足す。
+  if (!metrics) return null;
+  const band = metrics.m > 0 ? metrics.m + metrics.f : metrics.f;
+  if (!(band >= INFO_MIN_BAND)) return null;
+  return band;
 }
 function syncInfoPlaceRow() {
   const any = $("expInfoFields").querySelector("input[data-f]:checked");
@@ -2196,16 +2157,7 @@ function updateInfoReadout(metrics) {
     return;
   }
   metrics = metrics || expOutputMetrics();
-  const resolved = resolveInfoPlace(metrics);
-  if (resolved.note === "moved-to-frame") {
-    el.textContent = "余白が細いので、枠の下に出します";
-    return;
-  }
-  if (resolved.note === "moved-to-margin") {
-    el.textContent = "枠の下が細いので、余白に出します";
-    return;
-  }
-  if (!resolved.place) {
+  if (captionBandHeight(metrics) == null) {
     el.textContent = "下の余白か枠の下がないので入りません";
     return;
   }
@@ -2217,14 +2169,6 @@ function setInfoFields(fields, save) {
     box.checked = on.has(box.dataset.f);
   }
   syncInfoPlaceRow();
-  if (save) { drawExport(); saveExportPrefs(); }
-  else updateInfoReadout();
-}
-function setInfoPlace(place, save) {
-  exp.infoPlace = place === "frame" ? "frame" : "margin";
-  for (const b of $("expInfoPlace").querySelectorAll("[data-p]")) {
-    b.classList.toggle("ghost", b.dataset.p !== exp.infoPlace);
-  }
   if (save) { drawExport(); saveExportPrefs(); }
   else updateInfoReadout();
 }
@@ -2255,18 +2199,21 @@ function infoFontFamily() {
 function drawExportCaption(ctx, box, t, mb, metrics) {
   const lines = exportCaptionLines();
   if (!lines.length || !metrics) return;
-  const resolved = resolveInfoPlace(metrics);
-  if (!resolved.place) return;
-  const rect = resolved.place === "margin"
-    ? {x: box.x, y: box.y + box.h, w: box.w, h: mb}
-    : {x: box.x - t, y: box.y + box.h + mb, w: box.w + 2 * t, h: t};
+  if (captionBandHeight(metrics) == null) return;
+  // 余白があるときは余白と下の枠と、余白の左右の縁を一つの帯にする。
+  const rect = {
+    x: box.x - t,
+    y: box.y + box.h,
+    w: box.w + 2 * t,
+    h: mb + t,
+  };
   if (!(rect.w >= 8) || !(rect.h >= 4)) return;
   const padX = Math.max(2, rect.w * 0.03);
   const padY = Math.max(1, rect.h * 0.12);
   const innerW = rect.w - 2 * padX;
   const innerH = rect.h - 2 * padY;
   if (innerW < 4 || innerH < 4) return;
-  const hex = resolved.place === "margin" ? expMarginColor() : expFrameColor();
+  const hex = metrics.f > 0 ? expFrameColor() : expMarginColor();
   const family = infoFontFamily();
   const ink = captionInk(hex);
   const soft = mixCaptionInk(ink, hex, INFO_INK_SOFT);
@@ -2406,15 +2353,9 @@ async function openExport(photo) {
     $("expFrameColorHex").textContent = frameColor.toLowerCase();
     setFrameWidth(prefs.frameWidth, false);
     setFrameMode(prefs.frameMode);
-    const marginColor = /^#[0-9A-Fa-f]{6}$/.test(prefs.marginColor || "") ? prefs.marginColor : "#ffffff";
-    $("expMarginColor").value = marginColor;
-    $("expMarginColorHex").textContent = marginColor.toLowerCase();
     setMarginWidth(prefs.marginWidth, false);
-    setMarginMode(prefs.marginMode);
     exp.facts = photo.exportFacts || {};
     setInfoFields(prefs.infoFields, false);
-    setInfoPlace(prefs.infoPlace === "frame" || prefs.infoPlace === "margin"
-      ? prefs.infoPlace : defaultInfoPlace(), false);
     setInfoFont(prefs.infoFont, false);
     loadExportFacts(photo);
     syncExpEdgePxVisibility();
@@ -2544,19 +2485,13 @@ function regionFrameLabel(rec) {
 }
 function regionMarginLabel(rec) {
   const width = +rec?.margin_width || 0;
-  const color = String(rec?.margin_color || "").toLowerCase();
-  if (!(width > 0) || !/^#[0-9a-f]{6}$/.test(color)) return "";
-  return `下${regionColorName(color)} ${width}px`;
+  if (!(width > 0)) return "";
+  return `下 ${width}px`;
 }
 function regionInfoMark(rec) {
   const fields = normalizeInfoFields(rec?.info_fields);
   if (!fields.length) return "";
-  return rec.info_place === "frame" ? "枠下に情報" : "余白に情報";
-}
-function regionInfoLabel(rec) {
-  const fields = normalizeInfoFields(rec?.info_fields);
-  if (!fields.length) return "";
-  return rec.info_place === "frame" ? "枠の下" : "余白";
+  return "下に情報";
 }
 
 function applyRecordedFrame(rec) {
@@ -2578,25 +2513,11 @@ function applyRecordedFrame(rec) {
 
 function applyRecordedMargin(rec) {
   const width = +rec?.margin_width || 0;
-  const color = String(rec?.margin_color || "").toLowerCase();
-  if (!(width > 0) || !/^#[0-9a-f]{6}$/.test(color)) {
-    setMarginWidth(0, false);
-    return;
-  }
-  if (color !== "#ffffff" && color !== "#000000") {
-    $("expMarginColor").value = color;
-    $("expMarginColorHex").textContent = color;
-  }
-  setMarginWidth(width, false);
-  if (color === "#ffffff") setMarginMode("white");
-  else if (color === "#000000") setMarginMode("black");
-  else setMarginMode("color");
+  setMarginWidth(width > 0 ? width : 0, false);
 }
 
 function applyRecordedInfo(rec) {
-  const fields = normalizeInfoFields(rec?.info_fields);
-  setInfoFields(fields, false);
-  if (fields.length) setInfoPlace(rec?.info_place === "frame" ? "frame" : "margin", false);
+  setInfoFields(normalizeInfoFields(rec?.info_fields), false);
 }
 
 function orderExportRegionRows() {
@@ -2666,16 +2587,16 @@ function recallExportRegion(rec) {
   applyRecordedMargin(rec);
   applyRecordedInfo(rec);
   const frameLabel = regionFrameLabel(rec);
-  const marginLabel = regionMarginLabel(rec);
-  const infoLabel = regionInfoLabel(rec);
+  const marginWidth = +rec?.margin_width || 0;
+  const infoOn = normalizeInfoFields(rec?.info_fields).length > 0;
   $("expRegionStatus").textContent += frameLabel
     ? `。縁は${frameLabel}に戻しました`
     : "。縁は外しました";
-  $("expRegionStatus").textContent += marginLabel
-    ? `。下の余白は${marginLabel.replace(/^下/, "")}に戻しました`
+  $("expRegionStatus").textContent += marginWidth > 0
+    ? `。下の余白は${marginWidth}pxに戻しました`
     : "。下の余白は外しました";
-  $("expRegionStatus").textContent += infoLabel
-    ? `。撮影情報は${infoLabel}に戻しました`
+  $("expRegionStatus").textContent += infoOn
+    ? "。撮影情報を戻しました"
     : "。撮影情報は外しました";
   exp.regionRecall = true;
   drawExport();
@@ -3213,35 +3134,19 @@ $("expFrameColor").addEventListener("input", () => {
   $("expFrameColorHex").textContent = $("expFrameColor").value.toLowerCase();
   drawExport(); saveExportPrefs();
 });
-$("expMarginColorRow").addEventListener("click", e => {
-  const b = e.target.closest("[data-m]");
-  if (!b) return;
-  setMarginMode(b.dataset.m);
-  drawExport(); saveExportPrefs();
-});
 $("expMarginWidth").addEventListener("input", () => {
   $("expMarginWidthNum").value = $("expMarginWidth").value;
-  $("expMarginColorRow").style.display = +$("expMarginWidth").value > 0 ? "flex" : "none";
   syncChromeHint();
   drawExport(); saveExportPrefs();
 });
 $("expMarginWidthNum").addEventListener("change", () => {
   setMarginWidth(+$("expMarginWidthNum").value, true);
 });
-$("expMarginColor").addEventListener("input", () => {
-  $("expMarginColorHex").textContent = $("expMarginColor").value.toLowerCase();
-  drawExport(); saveExportPrefs();
-});
 $("expInfoFields").addEventListener("change", () => {
   syncInfoPlaceRow();
   drawExport();
   if (!exp.img?.complete) updateInfoReadout();
   saveExportPrefs();
-});
-$("expInfoPlace").addEventListener("click", e => {
-  const b = e.target.closest("[data-p]");
-  if (!b) return;
-  setInfoPlace(b.dataset.p, true);
 });
 $("expInfoFont").addEventListener("change", () => {
   setInfoFont($("expInfoFont").value, true);
@@ -3284,7 +3189,7 @@ function buildInfoPayload() {
   if (!fields.length) return null;
   return {
     fields,
-    place: exp.infoPlace === "frame" ? "frame" : "margin",
+    place: expMarginRequestedWidth() > 0 ? "margin" : "frame",
     font: selectedInfoFont(),
   };
 }

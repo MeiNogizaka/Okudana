@@ -110,6 +110,15 @@ def parse_margin(raw) -> dict | None:
     return _parse_band(raw, "margin", MARGIN_WIDTH_MAX)
 
 
+def align_margin_color(frame: dict | None, margin: dict | None) -> dict | None:
+    """縁があるとき、余白の色を縁に合わせる。余白が無いときは None。"""
+    if margin is None:
+        return None
+    if frame:
+        return {**margin, "color": frame["color"]}
+    return margin
+
+
 # 撮影情報。記録する項目名の順。画面の段組みは INFO_LINE_GROUPS。
 INFO_FIELDS = (
     "date", "camera", "lens", "focal", "aperture", "shutter", "iso", "software",
@@ -139,6 +148,7 @@ def parse_info(raw) -> dict | None:
 
     place を省いたときは余白。font を省いたときはゴシック。
     未知の項目、場所、書体は拒否する。項目の並びは INFO_FIELDS。
+    文字を置く範囲は幅で決まる。余白があるときは余白と下の枠の全体。
     """
     if raw is None:
         return None
@@ -307,18 +317,15 @@ def _info_font_keys(font_key: str | None) -> tuple[str, str]:
     return family, f"{family}-bold"
 
 
-def resolve_caption_place(place: str, frame_w: int, margin_w: int) -> str | None:
-    """文字を置く帯。指定の帯が細いときは、もう一方が足るときだけそちらへ移す。"""
-    margin_ok = margin_w >= INFO_MIN_BAND
-    frame_ok = frame_w >= INFO_MIN_BAND
-    want = "frame" if place == "frame" else "margin"
-    if want == "margin":
-        if margin_ok:
-            return "margin"
-        return "frame" if frame_ok else None
-    if frame_ok:
-        return "frame"
-    return "margin" if margin_ok else None
+def caption_band_height(frame_w: int, margin_w: int) -> int | None:
+    """文字を置く帯の高さ。余白があるときは余白と下の枠を足す。
+
+    足した高さが INFO_MIN_BAND 未満なら None。index.html の captionBandHeight と同じ。
+    """
+    band = (margin_w + frame_w) if margin_w > 0 else frame_w
+    if band < INFO_MIN_BAND:
+        return None
+    return band
 
 
 def _caption_ink(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
@@ -338,11 +345,12 @@ def _blend_ink(
     )
 
 
-def _caption_rect(img: Image.Image, place: str, frame_w: int, margin_w: int):
-    if place == "margin":
-        y = img.height - margin_w - frame_w
-        return frame_w, y, img.width - 2 * frame_w, margin_w
-    return 0, img.height - frame_w, img.width, frame_w
+def _caption_rect(img: Image.Image, frame_w: int, margin_w: int):
+    """写真より下の帯。余白があるときは左右の枠と下の枠も含めた全体。"""
+    band = caption_band_height(frame_w, margin_w)
+    if band is None:
+        return None
+    return 0, img.height - band, img.width, band
 
 
 def _caption_layout(draw: ImageDraw.ImageDraw, lines: list[dict], fonts: dict, size: int):
@@ -359,20 +367,22 @@ def _caption_layout(draw: ImageDraw.ImageDraw, lines: list[dict], fonts: dict, s
 
 
 def _paint_caption(
-    img: Image.Image, lines: list[dict], place: str, frame_w: int, margin_w: int,
+    img: Image.Image, lines: list[dict], frame_w: int, margin_w: int,
     frame: dict | None, margin: dict | None, font_key: str | None = None,
 ) -> Image.Image:
-    """3段を余白か枠の下へ収める。画像の大きさは変えない。
+    """3段を写真の下へ収める。余白があるときは枠の下まで含める。大きさは変えない。
 
     上段は太字で帯から決めた文字色。中段と下段は同じ書体の細字で、帯の色へ寄せて薄くする。
     """
-    place = resolve_caption_place(place, frame_w, margin_w)
-    if not place or not lines:
+    if not lines:
         return img
     lines = [line for line in lines if line.get("text")]
     if not lines:
         return img
-    x, y, w, h = _caption_rect(img, place, frame_w, margin_w)
+    rect = _caption_rect(img, frame_w, margin_w)
+    if rect is None:
+        return img
+    x, y, w, h = rect
     if w < 8 or h < INFO_MIN_BAND:
         return img
     pad_x = max(6, round(w * 0.03))
@@ -381,10 +391,10 @@ def _paint_caption(
     inner_h = h - 2 * pad_y
     if inner_w < 8 or inner_h < 8:
         return img
-    if place == "margin" and margin:
-        fill = _frame_rgb(margin["color"])
-    elif place == "frame" and frame:
+    if frame_w > 0 and frame:
         fill = _frame_rgb(frame["color"])
+    elif margin:
+        fill = _frame_rgb(margin["color"])
     else:
         fill = (255, 255, 255)
     regular_key, bold_key = _info_font_keys(font_key)
@@ -600,8 +610,8 @@ def export_photo(
     target_bytes: int | None = None,   # JPEG/WebP のみ。このバイト数以下になるよう quality を調整
     frame: dict | None = None,         # {width, color}。幅 0 / None は枠なし
     margin: dict | None = None,        # {width, color}。写真の下、枠の内側。幅 0 / None はなし
-    caption: list | None = None,       # [{text, weight}]。余白か枠の下に段組みで収める
-    caption_place: str | None = None,  # "margin" か "frame"。細いときはもう一方へ移す
+    caption: list | None = None,       # [{text, weight}]。写真の下の帯に段組みで収める
+    caption_place: str | None = None,  # "margin" か "frame"。描く矩形は幅で決める
     caption_font: str | None = None,   # gothic / mincho / mplus。上段だけ太字面
 ) -> tuple[bytes, str]:
     # with で開き、画素データを読み切ってから閉じる (開いたままだと大量書き出し時に
@@ -641,16 +651,19 @@ def export_photo(
     if watermark and (watermark.get("text") or watermark.get("image_data_url")):
         img = _draw_watermark(img, watermark)
 
+    # 縁がファイルに残るときの余白は、縁と同じ色で塗る。
+    if margin_w > 0 and frame_w > 0:
+        margin = align_margin_color(frame, margin)
     if margin_w > 0:
         band = Image.new("RGB", (img.width, img.height + margin_w), _frame_rgb(margin["color"]))
         band.paste(img, (0, 0))
         img = band
     if frame_w > 0:
         img = ImageOps.expand(img, border=frame_w, fill=_frame_rgb(frame["color"]))
-    # 撮影情報は大きさに影響しない。帯が細いときだけ、もう一方へ移して描く。
+    # 撮影情報は大きさに影響しない。余白があるときは余白と下の枠を一つの帯にする。
     if caption and caption_place in ("margin", "frame"):
         img = _paint_caption(
-            img, caption, caption_place, frame_w, margin_w, frame, margin, caption_font)
+            img, caption, frame_w, margin_w, frame, margin, caption_font)
 
     # EXIF: 既定は全除去 (GPS + シリアル等を確実に落とす)。
     # strip_metadata=False のときは元 EXIF をそのまま引き継ぐ (全部残る)

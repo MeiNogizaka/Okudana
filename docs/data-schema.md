@@ -150,9 +150,9 @@ erDiagram
         int frame_width "各辺の指定px。0は縁なし"
         text frame_color "#rrggbb。縁なしは空"
         int margin_width "下余白の指定px。0はなし。縁の内側"
-        text margin_color "#rrggbb。なしは空"
+        text margin_color "#rrggbb。なしは空。縁があるときは縁と同じ色"
         text info_fields "選んだ撮影情報。カンマ区切り。空は載せない"
-        text info_place "margin か frame。空は載せない"
+        text info_place "margin か frame。空は載せない。余白があるときは余白と下の枠へ描く"
         text updated_at "自動記録が古い枠を選ぶ時刻。メモ更新では動かない"
     }
 ```
@@ -180,7 +180,7 @@ erDiagram
 | v12 | photo_export_regions.margin_width / margin_color 追加（写真の下、縁の内側の余白。既存行は余白なし）。同じ切り出しの再記録では縁と余白を更新し、メモは残す。全文索引は動かさない |
 | v13 | photo_export_regions.info_fields / info_place 追加（余白か枠の下に載せる撮影情報の選択。既存行は載せない）。同じ切り出しの再記録では選択も更新し、メモは残す。全文索引は動かさない |
 
-`frame_width` と `margin_width` は、ファイル上で短辺や長辺に合わせて縮んだあとの太さではなく、画面で指定した px を保存する。0 と空文字はその装飾なし。`info_fields` は選んだ項目名だけを保存し、描いた文字列や画素は保存しない。書体は保存しない。画面の書き出し設定（`infoFont`）が持つ。
+`frame_width` と `margin_width` は、ファイル上で短辺や長辺に合わせて縮んだあとの太さではなく、画面で指定した px を保存する。0 と空文字はその装飾なし。縁と余白が両方あるとき、余白の色は縁の色に合わせる。`info_fields` は選んだ項目名だけを保存し、描いた文字列や画素は保存しない。書体は保存しない。画面の書き出し設定（`infoFont`）が持つ。余白があるときは文字を余白と下の枠の全体に置き、余白が無いときは枠の下に置く。`info_place` は記録上の値で、描く範囲は幅から決まる。
 
 ER 図との差分に気づいたら schema.sql を正としてください。
 

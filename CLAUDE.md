@@ -319,8 +319,10 @@ The preview response is `Cache-Control: no-store` (the token is not a content ha
 **Export frame and bottom margin are applied after the crop.** `export_photo`
 order is crop, resize, watermark on the photo, a blank band under the photo,
 then `ImageOps.expand` for the frame. API fields are `frame` and `margin`,
-each `{width, color}` or null. Width 0 is off. Colors are independent
-(`#RRGGBB`, stored lowercase; omitted color is `#ffffff`). Thickness is 1–400 px.
+each `{width, color}` or null. Width 0 is off. Colors are `#RRGGBB`,
+stored lowercase; omitted color is `#ffffff`. When a frame is also on the
+file, the margin uses the frame color. A margin with no frame keeps the
+color it was given; the dialog uses white. Thickness is 1–400 px.
 When `max_edge` is set, that number is the final file long edge including both.
 With no `max_edge` the file grows. The frame is still capped at half the short
 side of the resized photo. If both do not fit, reduce the margin first, then
@@ -338,24 +340,29 @@ piece off. Matching a crop ignores the frame and the margin. A same-crop
 re-export updates both, keeps the memo, and does not call `update_fts`. Do not
 put the colors into FTS.
 
-**Export captions sit in the bottom margin or the bottom of the frame.**
-The choice is per fact: date, camera, lens, focal length, aperture, shutter,
-ISO, and editing software. They stack in one band: camera and lens in bold,
-then focal length, aperture, shutter, ISO, and software in a lighter regular
-face, then the date in that same lighter face. Empty lines are dropped. The
-separator inside a line is ` · `. `info` is `{fields, place, font}` or null
-(`place` is `margin` or `frame`; omitted place is `margin`; `font` is
-`gothic`, `mincho`, or `mplus`; omitted font is `gothic`). Weight is not a
+**Export captions sit under the photo, across the margin and the bottom
+of the frame when a margin is present.** That rectangle is the full output
+width: the margin, the side-frame strips beside it, and the bottom frame.
+With no margin, the caption uses the bottom frame only. The combined height
+must be at least 16px, or nothing is drawn. The choice is per fact: date,
+camera, lens, focal length, aperture, shutter, ISO, and editing software.
+They stack in that one band: camera and lens in bold, then focal length,
+aperture, shutter, ISO, and software in a lighter regular face, then the
+date in that same lighter face. Empty lines are dropped. The separator
+inside a line is ` · `. `info` is `{fields, place, font}` or null
+(`place` is `margin` or `frame` and is stored; the painted rectangle
+follows the widths; omitted place is `margin`; `font` is `gothic`,
+`mincho`, or `mplus`; omitted font is `gothic`). Weight is not a
 client choice: the top line uses the bold file of that family. The server
 formats the strings (`format_export_facts` and `caption_from_info`); the
 preview groups the same strings. Library dates prefer `photos.taken_at`.
 Software is read from the file at dialog and export time (`extract_exif`
 adds `software`) and is not an `exif` table column. The caption does not
-change `export_layout`. A band thinner than 16px is skipped; the other band
-is used when it is at least 16px, otherwise nothing is drawn. The stack
-shrinks to fit, down to 4px. Top-line ink follows the band luminance (same
-0.6 threshold as the mat hairline). The lower lines blend that ink 42% toward
-the band (`INFO_INK_SOFT`). Schema v13 stores `info_fields` (canonical
+change `export_layout`. The stack shrinks to fit, down to 4px. Top-line ink
+follows the band luminance (same 0.6 threshold as the mat hairline). The
+band color is the frame color when a frame is on the file, and the margin
+color otherwise. The lower lines blend that ink 42% toward the band
+(`INFO_INK_SOFT`). Schema v13 stores `info_fields` (canonical
 comma-separated keys) and `info_place` on `photo_export_regions`. The font
 is not a column. Empty fields means off, and recall turns the caption off
 without changing the font. Match stays geometry-only. Touch updates the
