@@ -864,20 +864,30 @@
       <p id="expChromeHint" style="display:none; font-size:10.5px; color:var(--ink2); margin:0 0 6px">長辺を指定したときは、枠と下の余白を含めてその長さになります。</p>
       <p class="lbl">撮影情報</p>
       <div id="expInfoFields" style="display:flex; flex-wrap:wrap; gap:4px 10px; margin-bottom:6px; font-size:11px">
-        <label><input type="checkbox" data-f="date"> 日付</label>
-        <label><input type="checkbox" data-f="camera"> カメラ</label>
+        <label><input type="checkbox" data-f="camera"> 機種</label>
         <label><input type="checkbox" data-f="lens"> レンズ</label>
         <label><input type="checkbox" data-f="focal"> 焦点距離</label>
         <label><input type="checkbox" data-f="aperture"> 絞り</label>
         <label><input type="checkbox" data-f="shutter"> シャッター</label>
         <label><input type="checkbox" data-f="iso"> ISO</label>
         <label><input type="checkbox" data-f="software"> 編集ソフト</label>
+        <label><input type="checkbox" data-f="date"> 撮影日</label>
       </div>
-      <div id="expInfoPlace" style="display:none; gap:6px; margin-bottom:6px">
-        <button type="button" data-p="margin" style="font-size:11px;padding:3px 8px;flex:1">余白</button>
-        <button type="button" data-p="frame" class="ghost" style="font-size:11px;padding:3px 8px;flex:1">枠の下</button>
+      <div id="expInfoPlace" style="display:none; flex-direction:column; gap:6px; margin-bottom:6px">
+        <div style="display:flex; gap:6px">
+          <button type="button" data-p="margin" style="font-size:11px;padding:3px 8px;flex:1">余白</button>
+          <button type="button" data-p="frame" class="ghost" style="font-size:11px;padding:3px 8px;flex:1">枠の下</button>
+        </div>
+        <label style="display:flex; gap:6px; align-items:center; font-size:11px; color:var(--ink2)">
+          <span style="flex:none">フォント</span>
+          <select id="expInfoFont" aria-label="撮影情報のフォント" title="上段は太字、中段と下段は同じ書体の細い文字" style="flex:1; min-width:0; background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:5px; padding:3px 4px; font-size:11px">
+            <option value="gothic">ゴシック</option>
+            <option value="mincho">明朝</option>
+            <option value="mplus">M+</option>
+          </select>
+        </label>
       </div>
-      <p id="expInfoReadout" style="font-size:10.5px; color:var(--ink2); margin:0 0 6px"></p>
+      <p id="expInfoReadout" style="font-size:10.5px; color:var(--ink2); margin:0 0 6px; white-space:pre-line"></p>
       <p class="lbl">出力</p>
       <div style="display:grid; grid-template-columns:44px 1fr; gap:4px 8px; align-items:center">
         <span>形式</span>
@@ -1697,7 +1707,7 @@ const EXPORT_DEFAULTS = {
   gps: true, format: "png", edge: "", edgePx: "", quality: 95, targetMib: "",
   frameMode: "none", frameColor: "#336699", frameWidth: 48,
   marginMode: "white", marginColor: "#ffffff", marginWidth: 0,
-  infoFields: [], infoPlace: "",
+  infoFields: [], infoPlace: "", infoFont: "gothic",
   boxPx: null,  // {x, y, w, h, origW, origH} 原寸px。nullなら全体 (未指定/前回リセット済み)
 };
 function loadExportPrefs() {
@@ -1779,6 +1789,7 @@ function saveExportPrefs() {
     marginWidth: expMarginRequestedWidth(),
     infoFields: selectedInfoFields(),
     infoPlace: exp.infoPlace === "frame" ? "frame" : "margin",
+    infoFont: selectedInfoFont(),
     boxPx,
   }));
 }
@@ -2114,7 +2125,18 @@ function setMarginMode(mode) {
   updateMarginReadout();
 }
 const INFO_FIELDS = ["date", "camera", "lens", "focal", "aperture", "shutter", "iso", "software"];
+// export.py の INFO_LINE_GROUPS / INFO_FONTS / INFO_MIN_BAND / INFO_FONT_MIN /
+// INFO_LINE_GAP / INFO_INK_SOFT と同じ。
+const INFO_LINE_GROUPS = [
+  {weight: "bold", fields: ["camera", "lens"]},
+  {weight: "regular", fields: ["focal", "aperture", "shutter", "iso", "software"]},
+  {weight: "regular", fields: ["date"]},
+];
+const INFO_FONTS = ["gothic", "mincho", "mplus"];
 const INFO_MIN_BAND = 16;
+const INFO_FONT_MIN = 4;
+const INFO_LINE_GAP = 0.16;
+const INFO_INK_SOFT = 0.42;
 function selectedInfoFields() {
   const on = new Set([...$("expInfoFields").querySelectorAll("input[data-f]:checked")].map(b => b.dataset.f));
   return INFO_FIELDS.filter(name => on.has(name));
@@ -2124,9 +2146,23 @@ function normalizeInfoFields(raw) {
   const on = new Set(list.filter(name => INFO_FIELDS.includes(name)));
   return INFO_FIELDS.filter(name => on.has(name));
 }
-function exportCaptionText() {
+function selectedInfoFont() {
+  const v = $("expInfoFont")?.value;
+  return INFO_FONTS.includes(v) ? v : "gothic";
+}
+function exportCaptionLines() {
   const facts = exp.facts || {};
-  return selectedInfoFields().map(name => facts[name]).filter(Boolean).join(" · ");
+  const selected = new Set(selectedInfoFields());
+  const lines = [];
+  for (const group of INFO_LINE_GROUPS) {
+    const text = group.fields
+      .filter(name => selected.has(name))
+      .map(name => facts[name])
+      .filter(Boolean)
+      .join(" · ");
+    if (text) lines.push({text, weight: group.weight});
+  }
+  return lines;
 }
 function defaultInfoPlace() {
   if (expMarginRequestedWidth() > 0) return "margin";
@@ -2154,8 +2190,8 @@ function updateInfoReadout(metrics) {
   const el = $("expInfoReadout");
   if (!el) return;
   if (!selectedInfoFields().length) { el.textContent = ""; return; }
-  const text = exportCaptionText();
-  if (!text) {
+  const lines = exportCaptionLines();
+  if (!lines.length) {
     el.textContent = "この写真には選んだ情報がありません";
     return;
   }
@@ -2173,7 +2209,7 @@ function updateInfoReadout(metrics) {
     el.textContent = "下の余白か枠の下がないので入りません";
     return;
   }
-  el.textContent = text;
+  el.textContent = lines.map(line => line.text).join("\n");
 }
 function setInfoFields(fields, save) {
   const on = new Set(normalizeInfoFields(fields));
@@ -2192,15 +2228,33 @@ function setInfoPlace(place, save) {
   if (save) { drawExport(); saveExportPrefs(); }
   else updateInfoReadout();
 }
+function setInfoFont(font, save) {
+  $("expInfoFont").value = INFO_FONTS.includes(font) ? font : "gothic";
+  if (save) { drawExport(); saveExportPrefs(); }
+  else updateInfoReadout();
+}
 function captionInk(hex) {
   const n = Number.parseInt(String(hex).slice(1), 16);
   const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
   const y = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
   return y > 0.6 ? "rgb(20,20,20)" : "rgb(245,245,245)";
 }
+function mixCaptionInk(inkCss, bandHex, towardBand) {
+  const m = String(inkCss).match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+  const n = Number.parseInt(String(bandHex).slice(1), 16);
+  if (!m || !Number.isFinite(n)) return inkCss;
+  const band = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const keep = 1 - towardBand;
+  const mix = (c, b) => Math.round(c * keep + b * towardBand);
+  return `rgb(${mix(+m[1], band[0])},${mix(+m[2], band[1])},${mix(+m[3], band[2])})`;
+}
+function infoFontFamily() {
+  const css = WM_FONT_CSS[selectedInfoFont()] || WM_FONT_CSS.gothic;
+  return css.family;
+}
 function drawExportCaption(ctx, box, t, mb, metrics) {
-  const text = exportCaptionText();
-  if (!text || !metrics) return;
+  const lines = exportCaptionLines();
+  if (!lines.length || !metrics) return;
   const resolved = resolveInfoPlace(metrics);
   if (!resolved.place) return;
   const rect = resolved.place === "margin"
@@ -2213,20 +2267,52 @@ function drawExportCaption(ctx, box, t, mb, metrics) {
   const innerH = rect.h - 2 * padY;
   if (innerW < 4 || innerH < 4) return;
   const hex = resolved.place === "margin" ? expMarginColor() : expFrameColor();
-  let size = Math.max(8, innerH * 0.92);
+  const family = infoFontFamily();
+  const ink = captionInk(hex);
+  const soft = mixCaptionInk(ink, hex, INFO_INK_SOFT);
+  const layoutAt = (size) => {
+    let maxW = 0;
+    const heights = [];
+    for (const line of lines) {
+      ctx.font = `${line.weight === "bold" ? 700 : 400} ${size}px ${family}`;
+      const m = ctx.measureText(line.text);
+      maxW = Math.max(maxW, m.width);
+      const asc = m.actualBoundingBoxAscent || size * 0.8;
+      const desc = m.actualBoundingBoxDescent || size * 0.2;
+      heights.push(Math.max(1, asc + desc));
+    }
+    const gap = lines.length > 1 ? Math.max(1, pythonRound(size * INFO_LINE_GAP)) : 0;
+    const total = heights.reduce((sum, h) => sum + h, 0) + gap * (lines.length - 1);
+    return {maxW, heights, gap, total};
+  };
+  let lo = INFO_FONT_MIN;
+  let hi = Math.max(INFO_FONT_MIN, innerH * 0.92);
+  let fit = null;
+  while (hi - lo > 0.5) {
+    const mid = (lo + hi) / 2;
+    const laid = layoutAt(mid);
+    if (laid.maxW <= innerW && laid.total <= innerH) {
+      fit = {size: mid, ...laid};
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  if (!fit) fit = {size: INFO_FONT_MIN, ...layoutAt(INFO_FONT_MIN)};
   ctx.save();
   ctx.beginPath();
   ctx.rect(rect.x, rect.y, rect.w, rect.h);
   ctx.clip();
-  ctx.fillStyle = captionInk(hex);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  while (size > 6) {
-    ctx.font = `${size}px "Noto Sans JP", sans-serif`;
-    if (ctx.measureText(text).width <= innerW) break;
-    size -= 0.5;
-  }
-  ctx.fillText(text, rect.x + rect.w / 2, rect.y + rect.h / 2);
+  let y = rect.y + (rect.h - fit.total) / 2;
+  lines.forEach((line, i) => {
+    const h = fit.heights[i];
+    ctx.font = `${line.weight === "bold" ? 700 : 400} ${fit.size}px ${family}`;
+    ctx.fillStyle = line.weight === "bold" ? ink : soft;
+    ctx.fillText(line.text, rect.x + rect.w / 2, y + h / 2);
+    y += h + fit.gap;
+  });
   ctx.restore();
 }
 function frameInk(hex) {
@@ -2329,6 +2415,7 @@ async function openExport(photo) {
     setInfoFields(prefs.infoFields, false);
     setInfoPlace(prefs.infoPlace === "frame" || prefs.infoPlace === "margin"
       ? prefs.infoPlace : defaultInfoPlace(), false);
+    setInfoFont(prefs.infoFont, false);
     loadExportFacts(photo);
     syncExpEdgePxVisibility();
     updateExpFormatUI();
@@ -2564,7 +2651,7 @@ function recallExportRegion(rec) {
   }
   if (rec.src_w === origW && rec.src_h === origH) {
     exp.box = { x: rec.x, y: rec.y, w: rec.w, h: rec.h };
-    $("expRegionStatus").textContent = "呼び出しました。解像度と透かしはこの画面のままです";
+    $("expRegionStatus").textContent = "呼び出しました。解像度と透かしとフォントはこの画面のままです";
   } else {
     const w = (rec.w * rec.src_w) / origW;
     const h = (rec.h * rec.src_h) / origH;
@@ -3156,6 +3243,9 @@ $("expInfoPlace").addEventListener("click", e => {
   if (!b) return;
   setInfoPlace(b.dataset.p, true);
 });
+$("expInfoFont").addEventListener("change", () => {
+  setInfoFont($("expInfoFont").value, true);
+});
 
 const WM_IMAGE_MAX_BYTES = 8 * 1024 * 1024;  // 8MB — base64化してJSON本文に載せるための目安上限
 $("expWmImgFile").addEventListener("change", () => {
@@ -3192,7 +3282,11 @@ function buildMarginPayload() {
 function buildInfoPayload() {
   const fields = selectedInfoFields();
   if (!fields.length) return null;
-  return {fields, place: exp.infoPlace === "frame" ? "frame" : "margin"};
+  return {
+    fields,
+    place: exp.infoPlace === "frame" ? "frame" : "margin",
+    font: selectedInfoFont(),
+  };
 }
 
 function buildWatermarkPayload() {

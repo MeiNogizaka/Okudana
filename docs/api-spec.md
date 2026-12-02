@@ -20,7 +20,7 @@
 | POST | `/photos/{id}/export` | 切り出し + 下余白 + 縁 + 撮影情報 + 透かし + メタデータ除去で書き出し。成功時 `photos.exported_at` を更新（書き出しファイル自体は永続化しない。「いつ書き出したか」のメタ情報のみ記録し、`/search` の `exported` バッジ表示に使う）。`export_region_auto` がオン（既定）で、切り出しが画像全体でないときは、その範囲と縁と下余白と撮影情報を写真の最新3件へ残す。同じ範囲の再書き出しは縁と下余白と撮影情報も更新する。応答ヘッダ `X-Okudana-Export-Region` は `insert` / `replace` / `touch` / `skip` / `full` / `off` / `nosize` / `error` |
 | GET | `/photos/{id}/export-facts` | 書き出し画面用の撮影情報。値が有る項目だけ `{date, camera, lens, focal, aperture, shutter, iso, software}`。文字列は書き出しファイルと同じ。日付は DB の撮影日時を優先し、編集ソフトはファイルの EXIF から読む |
 | GET | `/photos/{id}/export-regions` | その写真の切り出し記録（最大3枠）。`slot`・正規化 `x,y,w,h`・記録時の `src_w,src_h`・`memo`・`locked`（0/1）・`frame_width`（各辺px。0は縁なし）・`frame_color`（`#rrggbb`。縁なしは空）・`margin_width`（下余白px。0はなし）・`margin_color`（`#rrggbb`。なしは空）・`info_fields`（選んだ項目をカンマ区切り。空は載せない）・`info_place`（`margin` か `frame`。空は載せない）。開いた直後の枠（ブラウザが1つ覚える連射用）とは別 |
-| PUT | `/photos/{id}/export-regions/{slot}` | 今の範囲とメモと縁と下余白と撮影情報をその枠へ保存。`slot` は 1–3。`{x,y,w,h,src_w,src_h,memo,frame,margin,info}`。`frame` と `margin` は `{width,color}` か `null`。`info` は `{fields, place}` か `null`。メモは200字まで。保存した写真の全文索引を更新する（再スキャンはしない。撮影情報の文字列は索引に入れない）。ロック中は 409 |
+| PUT | `/photos/{id}/export-regions/{slot}` | 今の範囲とメモと縁と下余白と撮影情報をその枠へ保存。`slot` は 1–3。`{x,y,w,h,src_w,src_h,memo,frame,margin,info}`。`frame` と `margin` は `{width,color}` か `null`。`info` は `{fields, place, font}` か `null`。記録に残るのは項目と場所で、書体は残さない。メモは200字まで。保存した写真の全文索引を更新する（再スキャンはしない。撮影情報の文字列は索引に入れない）。ロック中は 409 |
 | PATCH | `/photos/{id}/export-regions/{slot}` | `{locked: true\|false}` でロックを付け外し（1写真1件。付けると他の枠のロックは外れる）。`{memo}` はその枠のメモだけを変える（枠の時刻は動かさない）。枠が無いときは 404 |
 | DELETE | `/photos/{id}/export-regions/{slot}` | その枠を削除し、メモを全文索引から外す。ロック中は 409 |
 | POST | `/export/external` | ライブラリ外の画像を一時受け取り（multipart の `file`）。索引にも `data/` にも残さない。応答は `{token, width, height, name, facts}`。`facts` は `GET /photos/{id}/export-facts` と同じ形で、ファイルの EXIF から作る |
@@ -249,7 +249,7 @@
   "target_mib": null,                                       // 任意。JPEG/WebP のみ
   "frame": { "width": 48, "color": "#ffffff" },             // 省略可。縁。null は縁なし
   "margin": { "width": 80, "color": "#ffffff" },            // 省略可。写真の下、縁の内側。null はなし
-  "info": { "fields": ["date", "camera", "iso"], "place": "margin" }  // 省略可。撮影情報
+  "info": { "fields": ["date", "camera", "iso"], "place": "margin", "font": "gothic" }  // 省略可。撮影情報
 }
 ```
 
@@ -289,16 +289,20 @@ PNG/WebP等を`FileReader`でdata URL化したもの（デコード後8MB・4000
 縁と余白と撮影情報と時刻を更新し、全文索引は動かさない。手動の記録（PUT）はメモを含めて全文索引を更新する。
 `info` は余白か枠の下へ載せる撮影情報。`fields` は `date` `camera` `lens` `focal`
 `aperture` `shutter` `iso` `software` から選ぶ（重複は除き、この順で保存する）。
-`place` は `margin`（下の余白）か `frame`（枠の下）。省略時は `margin`。項目が空、
-`null`、省略は載せない。未知の項目や場所、`fields` が配列でないときは 422。
+`place` は `margin`（下の余白）か `frame`（枠の下）。省略時は `margin`。
+`font` は `gothic` `mincho` `mplus`。省略時は `gothic`。太字面の id は受け付けない。
+項目が空、`null`、省略は載せない。未知の項目や場所や書体、`fields` が配列でないときは 422。
 文字列はサーバが写真から作り、クライアントの文章は受け取らない。日付は `YYYY.MM.DD`、
 カメラはメーカーと機種（機種がメーカーで始まるときは機種だけ）、焦点距離は `85mm`、
 絞りは `f/2.8`、シャッターは `1/250` のまま（スラッシュが無いときは `s` を足す）、
-ISO は `ISO 400`、編集ソフトは空白を畳んで80字まで。値が無い項目は飛ばし、中黒 ` · `
-で1行につなぐ。指定した帯が16px未満のときは、もう一方が16px以上あるときだけそちらへ
-描く。どちらも無いか細いときは描かず、ファイルの大きさは変えない。文字色は帯の明るさから
-黒か白を決める。透かしは写真の上のままで、この行とは別。GPS除去をオンにしても、選んで
-描いた文字は残る。
+ISO は `ISO 400`、編集ソフトは空白を畳んで80字まで。値が無い項目は飛ばす。
+描くときは3段で、上段が機種とレンズ（太字）、中段が焦点距離・絞り・シャッター・ISO・
+編集ソフト（同じ書体の細い文字）、下段が撮影日（細い文字）。段の中は中黒 ` · `。
+空の段は詰め、ファイルの大きさは変えない。指定した帯が16px未満のときは、もう一方が
+16px以上あるときだけそちらへ描く。どちらも無いか細いときは描かない。上段の文字色は
+帯の明るさから黒か白を決める。中段と下段はその色を帯の色へ寄せて薄くする。
+書体は切り出し記録に入れず、画面の設定として残す。透かしは写真の上のままで、この文字とは別。
+GPS除去をオンにしても、選んで描いた文字は残る。
 `target_mib` は出力ファイルをそのサイズ**以下**に収めるための目安（1 MiB = 1048576 バイト、
 0 より大きく 100 以下）。JPEG/WebP のみ。quality を二分探索して、指定バイト数以下で
 最も高画質な結果を返す。quality=1 でも超える場合はその結果を返す。PNG では 422。

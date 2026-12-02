@@ -611,7 +611,8 @@ def export(photo_id: int, body: dict = Body(default={})):
     try:
         data, filename = export_photo(
             src, caption=caption,
-            caption_place=info["place"] if info and caption else None, **opts)
+            caption_place=info["place"] if info and caption else None,
+            caption_font=(info or {}).get("font"), **opts)
     except Exception as ex:
         raise HTTPException(500, f"export failed: {ex}")
     with _db_write:
@@ -927,7 +928,8 @@ def run_external_export(token: str, body: dict = Body(default={})):
     try:
         data, filename = export_photo(
             rec["path"], caption=caption,
-            caption_place=info["place"] if info and caption else None, **opts)
+            caption_place=info["place"] if info and caption else None,
+            caption_font=(info or {}).get("font"), **opts)
     except Exception as ex:
         raise HTTPException(500, f"export failed: {ex}")
     return _export_response(data, filename, opts["fmt"])

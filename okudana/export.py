@@ -110,19 +110,35 @@ def parse_margin(raw) -> dict | None:
     return _parse_band(raw, "margin", MARGIN_WIDTH_MAX)
 
 
-# 撮影情報。並びはこの順で固定。画面のチェックと記録も同じ順。
+# 撮影情報。記録する項目名の順。画面の段組みは INFO_LINE_GROUPS。
 INFO_FIELDS = (
     "date", "camera", "lens", "focal", "aperture", "shutter", "iso", "software",
 )
+# 上段は太字、中段と下段は同じ書体の細い文字。空の段は詰める。
+# index.html の INFO_LINE_GROUPS と同じ並び。
+INFO_LINE_GROUPS = (
+    ("bold", ("camera", "lens")),
+    ("regular", ("focal", "aperture", "shutter", "iso", "software")),
+    ("regular", ("date",)),
+)
+# 書体。太さは段で決まるので、太字面は選択肢にしない。
+INFO_FONTS = ("gothic", "mincho", "mplus")
 # この太さ未満の帯には文字を置かない。index.html の INFO_MIN_BAND と同じ。
 INFO_MIN_BAND = 16
+# 帯の中で縮めるときの下限。3段でも細い帯に収める。index.html の INFO_FONT_MIN と同じ。
+INFO_FONT_MIN = 4
+# 行間は文字サイズに対する割合。index.html の INFO_LINE_GAP と同じ。
+INFO_LINE_GAP = 0.16
+# 中段と下段は、帯の色へこの割合だけ寄せて上段より薄くする。index.html の INFO_INK_SOFT と同じ。
+INFO_INK_SOFT = 0.42
 _INFO_SEP = " · "
 
 
 def parse_info(raw) -> dict | None:
-    """{"fields": [...], "place": "margin"|"frame"}。項目が空なら None。
+    """{"fields": [...], "place": "margin"|"frame", "font": "gothic"}。項目が空なら None。
 
-    place を省いたときは余白。未知の項目や場所は拒否する。並びは INFO_FIELDS。
+    place を省いたときは余白。font を省いたときはゴシック。
+    未知の項目、場所、書体は拒否する。項目の並びは INFO_FIELDS。
     """
     if raw is None:
         return None
@@ -143,7 +159,16 @@ def parse_info(raw) -> dict | None:
     place = raw.get("place", "margin")
     if place not in ("margin", "frame"):
         raise ExportRequestError("info.place must be margin or frame")
-    return {"fields": [name for name in INFO_FIELDS if name in chosen], "place": place}
+    font = raw.get("font", DEFAULT_FONT)
+    if font in (None, ""):
+        font = DEFAULT_FONT
+    if not isinstance(font, str) or font not in INFO_FONTS:
+        raise ExportRequestError("info.font must be gothic, mincho, or mplus")
+    return {
+        "fields": [name for name in INFO_FIELDS if name in chosen],
+        "place": place,
+        "font": font,
+    }
 
 
 def _collapse(value) -> str:
@@ -257,12 +282,29 @@ def format_export_facts(raw: dict | None) -> dict[str, str]:
     return {key: value for key, value in parts.items() if value}
 
 
-def caption_from_info(facts: dict | None, info: dict | None) -> str | None:
-    """選んだ項目だけを中黒でつなぐ。値が一つも無ければ None。"""
+def caption_from_info(facts: dict | None, info: dict | None) -> list[dict] | None:
+    """選んだ項目を3段に分ける。値が一つも無ければ None。
+
+    各段は {"text", "weight"}。weight は bold か regular。
+    中の並びは INFO_LINE_GROUPS。空の段は省く。
+    """
     if not info or not facts:
         return None
-    parts = [facts[name] for name in info.get("fields") or [] if facts.get(name)]
-    return _INFO_SEP.join(parts) or None
+    chosen = set(info.get("fields") or [])
+    lines = []
+    for weight, names in INFO_LINE_GROUPS:
+        parts = [facts[name] for name in names if name in chosen and facts.get(name)]
+        if parts:
+            lines.append({"text": _INFO_SEP.join(parts), "weight": weight})
+    return lines or None
+
+
+def _info_font_keys(font_key: str | None) -> tuple[str, str]:
+    """(細字の id, 太字の id)。未知の書体はゴシック。"""
+    family = font_key if font_key in INFO_FONTS else DEFAULT_FONT
+    if family not in INFO_FONTS:
+        family = "gothic"
+    return family, f"{family}-bold"
 
 
 def resolve_caption_place(place: str, frame_w: int, margin_w: int) -> str | None:
@@ -286,6 +328,16 @@ def _caption_ink(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
     return (20, 20, 20) if y > 0.6 else (245, 245, 245)
 
 
+def _blend_ink(
+    ink: tuple[int, int, int], band: tuple[int, int, int], toward_band: float,
+) -> tuple[int, int, int]:
+    """ink を band へ toward_band だけ寄せる。中段と下段を上段より薄く見せる。"""
+    keep = 1 - toward_band
+    return tuple(
+        int(round(ink[i] * keep + band[i] * toward_band)) for i in range(3)
+    )
+
+
 def _caption_rect(img: Image.Image, place: str, frame_w: int, margin_w: int):
     if place == "margin":
         y = img.height - margin_w - frame_w
@@ -293,13 +345,32 @@ def _caption_rect(img: Image.Image, place: str, frame_w: int, margin_w: int):
     return 0, img.height - frame_w, img.width, frame_w
 
 
+def _caption_layout(draw: ImageDraw.ImageDraw, lines: list[dict], fonts: dict, size: int):
+    """各行の bbox。戻り値は (dims, gap, total_h, max_w)。"""
+    dims = []
+    for line in lines:
+        font = fonts["bold" if line["weight"] == "bold" else "regular"]
+        bbox = draw.textbbox((0, 0), line["text"], font=font)
+        dims.append((bbox[2] - bbox[0], bbox[3] - bbox[1], bbox, font))
+    gap = max(1, round(size * INFO_LINE_GAP)) if len(lines) > 1 else 0
+    total_h = sum(item[1] for item in dims) + gap * (len(lines) - 1)
+    max_w = max(item[0] for item in dims)
+    return dims, gap, total_h, max_w
+
+
 def _paint_caption(
-    img: Image.Image, text: str, place: str, frame_w: int, margin_w: int,
-    frame: dict | None, margin: dict | None,
+    img: Image.Image, lines: list[dict], place: str, frame_w: int, margin_w: int,
+    frame: dict | None, margin: dict | None, font_key: str | None = None,
 ) -> Image.Image:
-    """1行を余白か枠の下へ収める。画像の大きさは変えない。"""
+    """3段を余白か枠の下へ収める。画像の大きさは変えない。
+
+    上段は太字で帯から決めた文字色。中段と下段は同じ書体の細字で、帯の色へ寄せて薄くする。
+    """
     place = resolve_caption_place(place, frame_w, margin_w)
-    if not place or not text:
+    if not place or not lines:
+        return img
+    lines = [line for line in lines if line.get("text")]
+    if not lines:
         return img
     x, y, w, h = _caption_rect(img, place, frame_w, margin_w)
     if w < 8 or h < INFO_MIN_BAND:
@@ -316,21 +387,39 @@ def _paint_caption(
         fill = _frame_rgb(frame["color"])
     else:
         fill = (255, 255, 255)
+    regular_key, bold_key = _info_font_keys(font_key)
     band = img.crop((x, y, x + w, y + h))
     draw = ImageDraw.Draw(band)
-    size = max(8, round(inner_h * 0.92))
-    font = _load_font(size)
-    while size > 8:
-        bbox = draw.textbbox((0, 0), text, font=font)
-        if bbox[2] - bbox[0] <= inner_w and bbox[3] - bbox[1] <= inner_h:
-            break
-        size -= 1
-        font = _load_font(size)
-    bbox = draw.textbbox((0, 0), text, font=font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    tx = pad_x - bbox[0] if tw > inner_w else (w - tw) / 2 - bbox[0]
-    ty = (h - th) / 2 - bbox[1]
-    draw.text((tx, ty), text, font=font, fill=_caption_ink(fill))
+
+    def fonts_at(size: int) -> dict:
+        return {
+            "bold": _load_font(size, bold_key),
+            "regular": _load_font(size, regular_key),
+        }
+
+    hi = max(INFO_FONT_MIN, round(inner_h * 0.92))
+    best = None
+    lo = INFO_FONT_MIN
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        laid = _caption_layout(draw, lines, fonts_at(mid), mid)
+        if laid[3] <= inner_w and laid[2] <= inner_h:
+            best = laid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    if best is None:
+        best = _caption_layout(draw, lines, fonts_at(INFO_FONT_MIN), INFO_FONT_MIN)
+    dims, gap, total_h, _max_w = best
+    ink = _caption_ink(fill)
+    soft = _blend_ink(ink, fill, INFO_INK_SOFT)
+    y_cursor = (h - total_h) / 2
+    for line, (tw, _th, bbox, font) in zip(lines, dims):
+        color = ink if line["weight"] == "bold" else soft
+        tx = (w - tw) / 2 - bbox[0]
+        ty = y_cursor - bbox[1]
+        draw.text((tx, ty), line["text"], font=font, fill=color)
+        y_cursor += _th + gap
     img.paste(band, (x, y))
     return img
 
@@ -511,8 +600,9 @@ def export_photo(
     target_bytes: int | None = None,   # JPEG/WebP のみ。このバイト数以下になるよう quality を調整
     frame: dict | None = None,         # {width, color}。幅 0 / None は枠なし
     margin: dict | None = None,        # {width, color}。写真の下、枠の内側。幅 0 / None はなし
-    caption: str | None = None,        # 撮影情報の1行。余白か枠の下に収める
+    caption: list | None = None,       # [{text, weight}]。余白か枠の下に段組みで収める
     caption_place: str | None = None,  # "margin" か "frame"。細いときはもう一方へ移す
+    caption_font: str | None = None,   # gothic / mincho / mplus。上段だけ太字面
 ) -> tuple[bytes, str]:
     # with で開き、画素データを読み切ってから閉じる (開いたままだと大量書き出し時に
     # FD を消費し続ける。scanner.py の extract_one と同じ理由)。RAWはscanner.pyと
@@ -559,7 +649,8 @@ def export_photo(
         img = ImageOps.expand(img, border=frame_w, fill=_frame_rgb(frame["color"]))
     # 撮影情報は大きさに影響しない。帯が細いときだけ、もう一方へ移して描く。
     if caption and caption_place in ("margin", "frame"):
-        img = _paint_caption(img, caption, caption_place, frame_w, margin_w, frame, margin)
+        img = _paint_caption(
+            img, caption, caption_place, frame_w, margin_w, frame, margin, caption_font)
 
     # EXIF: 既定は全除去 (GPS + シリアル等を確実に落とす)。
     # strip_metadata=False のときは元 EXIF をそのまま引き継ぐ (全部残る)

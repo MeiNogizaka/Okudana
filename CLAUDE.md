@@ -340,21 +340,29 @@ put the colors into FTS.
 
 **Export captions sit in the bottom margin or the bottom of the frame.**
 The choice is per fact: date, camera, lens, focal length, aperture, shutter,
-ISO, and editing software. One middle-dot line is painted in one band.
-`info` is `{fields, place}` or null (`place` is `margin` or `frame`; omitted
-place is `margin`). The server formats the strings (`format_export_facts`);
-the client only joins those parts for the preview. Library dates prefer
-`photos.taken_at`. Software is read from the file at dialog and export time
-(`extract_exif` adds `software`) and is not an `exif` table column. The
-caption does not change `export_layout`. A band thinner than 16px is skipped;
-the other band is used when it is at least 16px, otherwise nothing is drawn.
-Ink follows the band luminance (same 0.6 threshold as the mat hairline).
-Schema v13 stores `info_fields` (canonical comma-separated keys) and
-`info_place` on `photo_export_regions`. Empty means off, and recall turns the
-caption off. Match stays geometry-only. Touch updates the selection with the
-mat and the margin, keeps the memo, and does not call `update_fts`. Do not
-put the caption text into FTS. Prefs live in `okudana_export_prefs_v1`
-(`infoFields`, `infoPlace`). Recall must not call `saveExportPrefs`.
+ISO, and editing software. They stack in one band: camera and lens in bold,
+then focal length, aperture, shutter, ISO, and software in a lighter regular
+face, then the date in that same lighter face. Empty lines are dropped. The
+separator inside a line is ` · `. `info` is `{fields, place, font}` or null
+(`place` is `margin` or `frame`; omitted place is `margin`; `font` is
+`gothic`, `mincho`, or `mplus`; omitted font is `gothic`). Weight is not a
+client choice: the top line uses the bold file of that family. The server
+formats the strings (`format_export_facts` and `caption_from_info`); the
+preview groups the same strings. Library dates prefer `photos.taken_at`.
+Software is read from the file at dialog and export time (`extract_exif`
+adds `software`) and is not an `exif` table column. The caption does not
+change `export_layout`. A band thinner than 16px is skipped; the other band
+is used when it is at least 16px, otherwise nothing is drawn. The stack
+shrinks to fit, down to 4px. Top-line ink follows the band luminance (same
+0.6 threshold as the mat hairline). The lower lines blend that ink 42% toward
+the band (`INFO_INK_SOFT`). Schema v13 stores `info_fields` (canonical
+comma-separated keys) and `info_place` on `photo_export_regions`. The font
+is not a column. Empty fields means off, and recall turns the caption off
+without changing the font. Match stays geometry-only. Touch updates the
+selection with the mat and the margin, keeps the memo, and does not call
+`update_fts`. Do not put the caption text into FTS. Prefs live in
+`okudana_export_prefs_v1` (`infoFields`, `infoPlace`, `infoFont`). Recall
+must not call `saveExportPrefs`.
 
 **Docker packaging** (`Dockerfile` + `docker-compose.yml`, see [docs/docker.md](docs/docker.md) for
 the full rationale and troubleshooting): one `Dockerfile`, `ARG VARIANT=cpu|cuda` selects the base

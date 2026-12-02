@@ -153,7 +153,7 @@ CREATE TABLE IF NOT EXISTS photo_export_regions (
     margin_width INTEGER NOT NULL DEFAULT 0,
     margin_color TEXT NOT NULL DEFAULT '',
     -- 撮影情報。空は載せない。fields は date,camera,lens,focal,aperture,shutter,iso,software
-    -- place は margin（下の余白）か frame（枠の下）。全文検索には入れない
+    -- place は margin（下の余白）か frame（枠の下）。書体は記録しない。全文検索には入れない
     info_fields TEXT NOT NULL DEFAULT '',
     info_place TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
