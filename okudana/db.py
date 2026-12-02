@@ -240,6 +240,24 @@ def _migrate(db: sqlite3.Connection) -> None:
                 )
         db.execute("UPDATE schema_meta SET value='12' WHERE key='schema_version'")
         db.commit()
+        version = 12
+    if version and version < 13:
+        # v12 → v13: 切り出し記録に撮影情報の選択。既存行は載せない。
+        if _has(db, "photo_export_regions"):
+            cols = [r["name"] for r in db.execute("PRAGMA table_info(photo_export_regions)")]
+            if "info_fields" not in cols:
+                db.execute(
+                    "ALTER TABLE photo_export_regions ADD COLUMN info_fields "
+                    "TEXT NOT NULL DEFAULT ''"
+                )
+            if "info_place" not in cols:
+                db.execute(
+                    "ALTER TABLE photo_export_regions ADD COLUMN info_place "
+                    "TEXT NOT NULL DEFAULT ''"
+                )
+        db.execute("UPDATE schema_meta SET value='13' WHERE key='schema_version'")
+        db.commit()
+        version = 13
 
 
 def _has(db: sqlite3.Connection, table: str) -> bool:

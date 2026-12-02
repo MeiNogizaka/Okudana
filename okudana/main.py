@@ -497,9 +497,43 @@ def export_options():
     }
 
 
+def _library_export_facts(photo) -> dict:
+    """ライブラリ写真の撮影情報。日付は DB を優先し、編集ソフトはファイルから読む。"""
+    from .exif_utils import extract_exif
+    from .export import format_export_facts
+    e = db.execute("SELECT * FROM exif WHERE photo_id=?", (photo["id"],)).fetchone()
+    src = Path(photo["root_path"]) / photo["path"]
+    file_exif = {}
+    if src.exists():
+        try:
+            file_exif = extract_exif(src)
+        except Exception:
+            file_exif = {}
+    raw = {
+        "taken_at": photo["taken_at"] or file_exif.get("taken_at"),
+        "make": (e["camera_make"] if e else None) or file_exif.get("make"),
+        "model": (e["camera_model"] if e else None) or file_exif.get("model"),
+        "lens": (e["lens_model"] if e else None) or file_exif.get("lens"),
+        "focal": (e["focal_length_mm"] if e else None) or file_exif.get("focal"),
+        "f": (e["f_number"] if e else None) or file_exif.get("f"),
+        "ss": (e["shutter_speed"] if e else None) or file_exif.get("ss"),
+        "iso": (e["iso"] if e else None) or file_exif.get("iso"),
+        "software": file_exif.get("software"),
+    }
+    return format_export_facts(raw)
+
+
+@app.get("/api/photos/{photo_id}/export-facts")
+def export_facts(photo_id: int):
+    """書き出し画面用の撮影情報。項目ごとの表示文字列。無い項目は含めない。"""
+    return _library_export_facts(_photo_or_404(photo_id))
+
+
 def _parse_export_request(body: dict) -> dict:
     """写真書き出しと、ライブラリ外の書き出しで共通のパラメータ検証。"""
-    from .export import MAX_EDGE_LIMIT, ExportRequestError, parse_frame, parse_margin
+    from .export import (
+        MAX_EDGE_LIMIT, ExportRequestError, parse_frame, parse_info, parse_margin,
+    )
     fmt = body.get("format", "jpeg")
     if fmt not in ("jpeg", "png", "webp"):
         raise HTTPException(422, "format must be jpeg|png|webp")
@@ -532,6 +566,7 @@ def _parse_export_request(body: dict) -> dict:
     try:
         frame = parse_frame(body.get("frame"))
         margin = parse_margin(body.get("margin"))
+        info = parse_info(body.get("info"))
     except ExportRequestError as ex:
         raise HTTPException(422, str(ex))
     return {
@@ -545,6 +580,7 @@ def _parse_export_request(body: dict) -> dict:
         "target_bytes": target_bytes,
         "frame": frame,
         "margin": margin,
+        "info": info,
     }
 
 
@@ -558,20 +594,24 @@ def _export_response(data: bytes, filename: str, fmt: str) -> Response:
 
 @app.post("/api/photos/{photo_id}/export")
 def export(photo_id: int, body: dict = Body(default={})):
-    """切り出し + 透かし + GPS除去で書き出し、ブラウザへ直接ダウンロード返却する。
+    """切り出し + 縁 + 下余白 + 撮影情報 + 透かし + GPS除去で書き出し、ブラウザへ直接ダウンロード返却する。
 
     原本は変更しない。書き出し結果はコンテナ内に保存せず、レスポンスとして
     その場で返すのみ (以前は data/exports/ 配下に永続化していたが、Docker配布
     ではダウンロード後にコンテナ内へファイルを残しておく理由が無いため撤廃)。
     """
-    from .export import export_photo
+    from .export import caption_from_info, export_photo
     p = _photo_or_404(photo_id)
     src = Path(p["root_path"]) / p["path"]
     if not src.exists():
         raise HTTPException(404, "source file missing")
     opts = _parse_export_request(body)
+    info = opts.pop("info")
+    caption = caption_from_info(_library_export_facts(p), info)
     try:
-        data, filename = export_photo(src, **opts)
+        data, filename = export_photo(
+            src, caption=caption,
+            caption_place=info["place"] if info and caption else None, **opts)
     except Exception as ex:
         raise HTTPException(500, f"export failed: {ex}")
     with _db_write:
@@ -579,7 +619,7 @@ def export(photo_id: int, body: dict = Body(default={})):
         # 自動記録に失敗しても書き出し自体は返す。範囲の保存だけ見送る。
         try:
             region_action = _auto_record_on_export(
-                p, opts.get("crop"), opts.get("frame"), opts.get("margin"))
+                p, opts.get("crop"), opts.get("frame"), opts.get("margin"), info)
         except Exception:
             log.exception("export region auto-record failed")
             db.rollback()
@@ -591,7 +631,7 @@ def export(photo_id: int, body: dict = Body(default={})):
     return resp
 
 
-def _auto_record_on_export(photo, crop, frame=None, margin=None) -> str:
+def _auto_record_on_export(photo, crop, frame=None, margin=None, info=None) -> str:
     """設定がオンのとき、全体以外の切り出しを最新3件として残す。commit はしない。"""
     if get_setting("export_region_auto", "1") != "1":
         return "off"
@@ -610,6 +650,8 @@ def _auto_record_on_export(photo, crop, frame=None, margin=None) -> str:
             body["frame"] = frame
         if margin:
             body["margin"] = margin
+        if info:
+            body["info"] = info
         region = _parse_export_region(body)
     except HTTPException:
         return "skip"
@@ -636,10 +678,11 @@ def _parse_export_region(body: dict) -> dict:
     w, h = min(w, 1 - x), min(h, 1 - y)
     if w <= 0 or h <= 0:
         raise HTTPException(422, "crop is out of range")
-    from .export import ExportRequestError, parse_frame, parse_margin
+    from .export import ExportRequestError, parse_frame, parse_info, parse_margin
     try:
         frame = parse_frame(body.get("frame"))
         margin = parse_margin(body.get("margin"))
+        info = parse_info(body.get("info"))
     except ExportRequestError as ex:
         raise HTTPException(422, str(ex))
     return {
@@ -649,6 +692,8 @@ def _parse_export_region(body: dict) -> dict:
         "frame_color": frame["color"] if frame else "",
         "margin_width": margin["width"] if margin else 0,
         "margin_color": margin["color"] if margin else "",
+        "info_fields": ",".join(info["fields"]) if info else "",
+        "info_place": info["place"] if info else "",
     }
 
 
@@ -689,19 +734,22 @@ def save_export_region(photo_id: int, slot: int, body: dict = Body(...)):
         db.execute(
             """INSERT INTO photo_export_regions
                  (photo_id, slot, x, y, w, h, src_w, src_h, memo,
-                  frame_width, frame_color, margin_width, margin_color, updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))
+                  frame_width, frame_color, margin_width, margin_color,
+                  info_fields, info_place, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))
                ON CONFLICT(photo_id, slot) DO UPDATE SET
                  x=excluded.x, y=excluded.y, w=excluded.w, h=excluded.h,
                  src_w=excluded.src_w, src_h=excluded.src_h,
                  memo=excluded.memo,
                  frame_width=excluded.frame_width, frame_color=excluded.frame_color,
                  margin_width=excluded.margin_width, margin_color=excluded.margin_color,
+                 info_fields=excluded.info_fields, info_place=excluded.info_place,
                  updated_at=datetime('now')""",
             (photo_id, slot, region["x"], region["y"], region["w"], region["h"],
              region["src_w"], region["src_h"], region["memo"],
              region["frame_width"], region["frame_color"],
-             region["margin_width"], region["margin_color"]),
+             region["margin_width"], region["margin_color"],
+             region["info_fields"], region["info_place"]),
         )
         fts.update_fts(db, photo_id)
         db.commit()
@@ -839,7 +887,16 @@ async def stage_external_export(file: UploadFile = File(...)):
             "preview": buf.getvalue(),
             "created": time.time(),
         }
-    return {"token": token, "width": width, "height": height, "name": f"{stem}{ext or ''}"}
+    from .exif_utils import extract_exif
+    from .export import format_export_facts
+    try:
+        facts = format_export_facts(extract_exif(dest))
+    except Exception:
+        facts = {}
+    return {
+        "token": token, "width": width, "height": height,
+        "name": f"{stem}{ext or ''}", "facts": facts,
+    }
 
 
 @app.get("/api/export/external/{token}/preview")
@@ -857,11 +914,20 @@ def run_external_export(token: str, body: dict = Body(default={})):
 
     photos.exported_at は更新しない。索引にも加えない。
     """
-    from .export import export_photo
+    from .exif_utils import extract_exif
+    from .export import caption_from_info, export_photo, format_export_facts
     rec = _ext_token_or_404(token)
     opts = _parse_export_request(body)
+    info = opts.pop("info")
     try:
-        data, filename = export_photo(rec["path"], **opts)
+        facts = format_export_facts(extract_exif(rec["path"]))
+    except Exception:
+        facts = {}
+    caption = caption_from_info(facts, info)
+    try:
+        data, filename = export_photo(
+            rec["path"], caption=caption,
+            caption_place=info["place"] if info and caption else None, **opts)
     except Exception as ex:
         raise HTTPException(500, f"export failed: {ex}")
     return _export_response(data, filename, opts["fmt"])

@@ -338,6 +338,24 @@ piece off. Matching a crop ignores the frame and the margin. A same-crop
 re-export updates both, keeps the memo, and does not call `update_fts`. Do not
 put the colors into FTS.
 
+**Export captions sit in the bottom margin or the bottom of the frame.**
+The choice is per fact: date, camera, lens, focal length, aperture, shutter,
+ISO, and editing software. One middle-dot line is painted in one band.
+`info` is `{fields, place}` or null (`place` is `margin` or `frame`; omitted
+place is `margin`). The server formats the strings (`format_export_facts`);
+the client only joins those parts for the preview. Library dates prefer
+`photos.taken_at`. Software is read from the file at dialog and export time
+(`extract_exif` adds `software`) and is not an `exif` table column. The
+caption does not change `export_layout`. A band thinner than 16px is skipped;
+the other band is used when it is at least 16px, otherwise nothing is drawn.
+Ink follows the band luminance (same 0.6 threshold as the mat hairline).
+Schema v13 stores `info_fields` (canonical comma-separated keys) and
+`info_place` on `photo_export_regions`. Empty means off, and recall turns the
+caption off. Match stays geometry-only. Touch updates the selection with the
+mat and the margin, keeps the memo, and does not call `update_fts`. Do not
+put the caption text into FTS. Prefs live in `okudana_export_prefs_v1`
+(`infoFields`, `infoPlace`). Recall must not call `saveExportPrefs`.
+
 **Docker packaging** (`Dockerfile` + `docker-compose.yml`, see [docs/docker.md](docs/docker.md) for
 the full rationale and troubleshooting): one `Dockerfile`, `ARG VARIANT=cpu|cuda` selects the base
 image and whether `requirements-gpu.txt` gets layered on top of `requirements.txt`. Model download

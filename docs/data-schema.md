@@ -151,6 +151,8 @@ erDiagram
         text frame_color "#rrggbb。縁なしは空"
         int margin_width "下余白の指定px。0はなし。縁の内側"
         text margin_color "#rrggbb。なしは空"
+        text info_fields "選んだ撮影情報。カンマ区切り。空は載せない"
+        text info_place "margin か frame。空は載せない"
         text updated_at "自動記録が古い枠を選ぶ時刻。メモ更新では動かない"
     }
 ```
@@ -176,8 +178,9 @@ erDiagram
 | v10 | photo_export_regions.locked 追加（1写真につき1枠。自動記録で上書きしない）。app_settings.export_region_auto（既定オン。書き出し成功時に最新3件へ残す。画像全体は対象外） |
 | v11 | photo_export_regions.frame_width / frame_color 追加（縁の太さと色。既存行は縁なし） |
 | v12 | photo_export_regions.margin_width / margin_color 追加（写真の下、縁の内側の余白。既存行は余白なし）。同じ切り出しの再記録では縁と余白を更新し、メモは残す。全文索引は動かさない |
+| v13 | photo_export_regions.info_fields / info_place 追加（余白か枠の下に載せる撮影情報の選択。既存行は載せない）。同じ切り出しの再記録では選択も更新し、メモは残す。全文索引は動かさない |
 
-`frame_width` と `margin_width` は、ファイル上で短辺や長辺に合わせて縮んだあとの太さではなく、画面で指定した px を保存する。0 と空文字はその装飾なし。
+`frame_width` と `margin_width` は、ファイル上で短辺や長辺に合わせて縮んだあとの太さではなく、画面で指定した px を保存する。0 と空文字はその装飾なし。`info_fields` は選んだ項目名だけを保存し、描いた文字列や画素は保存しない。
 
 ER 図との差分に気づいたら schema.sql を正としてください。
 

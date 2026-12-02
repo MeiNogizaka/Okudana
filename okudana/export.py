@@ -1,4 +1,4 @@
-"""書き出し (M4): 切り出し + 枠 + 透かし + GPS/機材情報の除去。原本は変更しない。"""
+"""書き出し (M4): 切り出し + 枠 + 下余白 + 撮影情報 + 透かし + GPS/機材情報の除去。原本は変更しない。"""
 from __future__ import annotations
 
 import base64
@@ -108,6 +108,231 @@ def parse_frame(raw) -> dict | None:
 def parse_margin(raw) -> dict | None:
     """写真の下の余白。無し、または幅 0 は None。枠の内側に足す。"""
     return _parse_band(raw, "margin", MARGIN_WIDTH_MAX)
+
+
+# 撮影情報。並びはこの順で固定。画面のチェックと記録も同じ順。
+INFO_FIELDS = (
+    "date", "camera", "lens", "focal", "aperture", "shutter", "iso", "software",
+)
+# この太さ未満の帯には文字を置かない。index.html の INFO_MIN_BAND と同じ。
+INFO_MIN_BAND = 16
+_INFO_SEP = " · "
+
+
+def parse_info(raw) -> dict | None:
+    """{"fields": [...], "place": "margin"|"frame"}。項目が空なら None。
+
+    place を省いたときは余白。未知の項目や場所は拒否する。並びは INFO_FIELDS。
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ExportRequestError("info must be an object")
+    fields = raw.get("fields")
+    if fields is None or fields == []:
+        return None
+    if not isinstance(fields, list):
+        raise ExportRequestError("info.fields must be a list")
+    chosen: set[str] = set()
+    for item in fields:
+        if not isinstance(item, str) or item not in INFO_FIELDS:
+            raise ExportRequestError("info.fields has an unknown name")
+        chosen.add(item)
+    if not chosen:
+        return None
+    place = raw.get("place", "margin")
+    if place not in ("margin", "frame"):
+        raise ExportRequestError("info.place must be margin or frame")
+    return {"fields": [name for name in INFO_FIELDS if name in chosen], "place": place}
+
+
+def _collapse(value) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+def _format_date(value) -> str | None:
+    match = re.search(r"(\d{4})[:\-/](\d{2})[:\-/](\d{2})", str(value or ""))
+    if not match:
+        return None
+    return f"{match.group(1)}.{match.group(2)}.{match.group(3)}"
+
+
+def _format_camera(make, model) -> str | None:
+    make_s = _collapse(make)
+    model_s = _collapse(model)
+    if make_s and model_s:
+        if model_s.lower().startswith(make_s.lower()):
+            return model_s
+        return f"{make_s} {model_s}"
+    return model_s or make_s or None
+
+
+def _format_number(value) -> str | None:
+    if isinstance(value, str):
+        value = _collapse(value)
+        if not value:
+            return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number <= 0:
+        return None
+    if abs(number - round(number)) < 1e-3:
+        return str(int(round(number)))
+    return f"{number:.2f}".rstrip("0").rstrip(".")
+
+
+def _format_focal(value) -> str | None:
+    if isinstance(value, str):
+        text = _collapse(value)
+        if text.lower().endswith("mm"):
+            number = _format_number(text[:-2])
+            return f"{number}mm" if number else None
+    number = _format_number(value)
+    return f"{number}mm" if number else None
+
+
+def _format_aperture(value) -> str | None:
+    if isinstance(value, str):
+        text = _collapse(value)
+        match = re.fullmatch(r"[fF]/?\s*(\d+(?:\.\d+)?)", text)
+        if match:
+            number = _format_number(match.group(1))
+            return f"f/{number}" if number else None
+    number = _format_number(value)
+    return f"f/{number}" if number else None
+
+
+def _format_shutter_caption(value) -> str | None:
+    text = _collapse(value)
+    if not text:
+        return None
+    if "/" in text or text.endswith("s") or text.endswith("秒"):
+        return text
+    return text + "s"
+
+
+def _format_iso(value) -> str | None:
+    text = _collapse(value)
+    if not text:
+        return None
+    if text.upper().startswith("ISO"):
+        rest = text[3:].strip()
+        number = _format_number(rest)
+        return f"ISO {number}" if number else None
+    number = _format_number(text)
+    return f"ISO {number}" if number else None
+
+
+def _format_software(value) -> str | None:
+    text = _collapse(value)
+    if not text:
+        return None
+    if len(text) > 80:
+        text = text[:80].rstrip()
+    return text or None
+
+
+def _first(raw: dict, *keys):
+    for key in keys:
+        if raw.get(key) not in (None, ""):
+            return raw.get(key)
+    return None
+
+
+def format_export_facts(raw: dict | None) -> dict[str, str]:
+    """撮影情報を、画面とファイルで同じ文字列にする。値が無い項目は入れない。"""
+    raw = raw or {}
+    parts = {
+        "date": _format_date(_first(raw, "taken_at", "date")),
+        "camera": _format_camera(_first(raw, "make", "camera_make"), _first(raw, "model", "camera_model")),
+        "lens": _collapse(_first(raw, "lens", "lens_model")) or None,
+        "focal": _format_focal(_first(raw, "focal", "focal_length_mm")),
+        "aperture": _format_aperture(_first(raw, "f", "f_number", "aperture")),
+        "shutter": _format_shutter_caption(_first(raw, "ss", "shutter_speed", "shutter")),
+        "iso": _format_iso(raw.get("iso")),
+        "software": _format_software(raw.get("software")),
+    }
+    return {key: value for key, value in parts.items() if value}
+
+
+def caption_from_info(facts: dict | None, info: dict | None) -> str | None:
+    """選んだ項目だけを中黒でつなぐ。値が一つも無ければ None。"""
+    if not info or not facts:
+        return None
+    parts = [facts[name] for name in info.get("fields") or [] if facts.get(name)]
+    return _INFO_SEP.join(parts) or None
+
+
+def resolve_caption_place(place: str, frame_w: int, margin_w: int) -> str | None:
+    """文字を置く帯。指定の帯が細いときは、もう一方が足るときだけそちらへ移す。"""
+    margin_ok = margin_w >= INFO_MIN_BAND
+    frame_ok = frame_w >= INFO_MIN_BAND
+    want = "frame" if place == "frame" else "margin"
+    if want == "margin":
+        if margin_ok:
+            return "margin"
+        return "frame" if frame_ok else None
+    if frame_ok:
+        return "frame"
+    return "margin" if margin_ok else None
+
+
+def _caption_ink(rgb: tuple[int, int, int]) -> tuple[int, int, int]:
+    """帯の明るさから文字色を決める。index.html の captionInk と同じ閾値。"""
+    r, g, b = rgb
+    y = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+    return (20, 20, 20) if y > 0.6 else (245, 245, 245)
+
+
+def _caption_rect(img: Image.Image, place: str, frame_w: int, margin_w: int):
+    if place == "margin":
+        y = img.height - margin_w - frame_w
+        return frame_w, y, img.width - 2 * frame_w, margin_w
+    return 0, img.height - frame_w, img.width, frame_w
+
+
+def _paint_caption(
+    img: Image.Image, text: str, place: str, frame_w: int, margin_w: int,
+    frame: dict | None, margin: dict | None,
+) -> Image.Image:
+    """1行を余白か枠の下へ収める。画像の大きさは変えない。"""
+    place = resolve_caption_place(place, frame_w, margin_w)
+    if not place or not text:
+        return img
+    x, y, w, h = _caption_rect(img, place, frame_w, margin_w)
+    if w < 8 or h < INFO_MIN_BAND:
+        return img
+    pad_x = max(6, round(w * 0.03))
+    pad_y = max(2, round(h * 0.12))
+    inner_w = w - 2 * pad_x
+    inner_h = h - 2 * pad_y
+    if inner_w < 8 or inner_h < 8:
+        return img
+    if place == "margin" and margin:
+        fill = _frame_rgb(margin["color"])
+    elif place == "frame" and frame:
+        fill = _frame_rgb(frame["color"])
+    else:
+        fill = (255, 255, 255)
+    band = img.crop((x, y, x + w, y + h))
+    draw = ImageDraw.Draw(band)
+    size = max(8, round(inner_h * 0.92))
+    font = _load_font(size)
+    while size > 8:
+        bbox = draw.textbbox((0, 0), text, font=font)
+        if bbox[2] - bbox[0] <= inner_w and bbox[3] - bbox[1] <= inner_h:
+            break
+        size -= 1
+        font = _load_font(size)
+    bbox = draw.textbbox((0, 0), text, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    tx = pad_x - bbox[0] if tw > inner_w else (w - tw) / 2 - bbox[0]
+    ty = (h - th) / 2 - bbox[1]
+    draw.text((tx, ty), text, font=font, fill=_caption_ink(fill))
+    img.paste(band, (x, y))
+    return img
 
 
 def frame_width_for(
@@ -286,6 +511,8 @@ def export_photo(
     target_bytes: int | None = None,   # JPEG/WebP のみ。このバイト数以下になるよう quality を調整
     frame: dict | None = None,         # {width, color}。幅 0 / None は枠なし
     margin: dict | None = None,        # {width, color}。写真の下、枠の内側。幅 0 / None はなし
+    caption: str | None = None,        # 撮影情報の1行。余白か枠の下に収める
+    caption_place: str | None = None,  # "margin" か "frame"。細いときはもう一方へ移す
 ) -> tuple[bytes, str]:
     # with で開き、画素データを読み切ってから閉じる (開いたままだと大量書き出し時に
     # FD を消費し続ける。scanner.py の extract_one と同じ理由)。RAWはscanner.pyと
@@ -330,6 +557,9 @@ def export_photo(
         img = band
     if frame_w > 0:
         img = ImageOps.expand(img, border=frame_w, fill=_frame_rgb(frame["color"]))
+    # 撮影情報は大きさに影響しない。帯が細いときだけ、もう一方へ移して描く。
+    if caption and caption_place in ("margin", "frame"):
+        img = _paint_caption(img, caption, caption_place, frame_w, margin_w, frame, margin)
 
     # EXIF: 既定は全除去 (GPS + シリアル等を確実に落とす)。
     # strip_metadata=False のときは元 EXIF をそのまま引き継ぐ (全部残る)

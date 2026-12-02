@@ -119,6 +119,8 @@ def _extract_exif_rawfile(path: Path) -> dict:
     out["make"] = str(tags["Image Make"]) if "Image Make" in tags else None
     out["model"] = str(tags["Image Model"]) if "Image Model" in tags else None
     out["lens"] = str(tags["EXIF LensModel"]) if "EXIF LensModel" in tags else None
+    if "Image Software" in tags:
+        out["software"] = str(tags["Image Software"]).strip() or None
     out["focal"] = _exifread_scalar(tags.get("EXIF FocalLength"))
     out["f"] = _exifread_scalar(tags.get("EXIF FNumber"))
     out["ss"] = _format_shutter(_exifread_scalar(tags.get("EXIF ExposureTime")))
@@ -160,6 +162,7 @@ def _extract_exif_piexif(path: Path) -> dict:
     out["make"] = _decode(zeroth.get(piexif.ImageIFD.Make))
     out["model"] = _decode(zeroth.get(piexif.ImageIFD.Model))
     out["lens"] = _decode(exif_ifd.get(piexif.ExifIFD.LensModel))
+    out["software"] = _decode(zeroth.get(piexif.ImageIFD.Software))
     out["focal"] = _rational(exif_ifd.get(piexif.ExifIFD.FocalLength))
     out["f"] = _rational(exif_ifd.get(piexif.ExifIFD.FNumber))
     out["ss"] = _shutter(exif_ifd.get(piexif.ExifIFD.ExposureTime))
